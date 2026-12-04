@@ -6,7 +6,7 @@ PIP    := $(PYTHON) -m pip
 
 DEPS := pygame-ce flake8 mypy pytest
 
-MAP ?= maps/easy/01_linear_path.txt
+MAP ?= maps/hard/02_capacity_hell.txt
 
 MYPY_FLAGS := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
               --disallow-untyped-defs --check-untyped-defs
