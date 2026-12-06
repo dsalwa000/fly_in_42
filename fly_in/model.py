@@ -136,8 +136,13 @@ class DroneMap:
         """
         return self._connections[frozenset((a, b))]
 
+    @property
+    def connections(self) -> dict[frozenset[str], Connection]:
+        return self._connections
+
+    # dev functions
     def is_reachable(self) -> bool:
-        """Whether a drone can get from start to end. Right now for debug reasons."""
+        """Whether a drone can get from start to end (debug helper)."""
         seen = {self.start}
         queue = deque([self.start])
         while queue:

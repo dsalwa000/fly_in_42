@@ -13,7 +13,8 @@ class MapParserError(Exception):
         """Build the error.
 
         Args:
-            line_no: line number with error, if None the whole file has a problem.
+            line_no: Line number of the error, or None if the problem
+                concerns the whole file.
             message: description of the error.
         """
         prefix = f"Line {line_no}: " if line_no is not None else ""
@@ -58,8 +59,9 @@ class MapParser:
             The parsed map.
 
         Raises:
-            MapParserError: If parsing fails, OSError when format file is invalid,
-            UnicodeDecodeError when a file is
+            MapParserError: If the file cannot be opened or read (OSError),
+                is not valid UTF-8 (UnicodeDecodeError), or its content
+                is not a valid map.
         """
         try:
             with open(path, encoding="utf-8") as file:
@@ -126,7 +128,9 @@ class MapParser:
             rest: Text after the colon: '<name> <x> <y> [metadata]'.
         """
         zone_keys = ("zone", "color", "max_drones",)
-        arguments, metadata = MapParser._split_metadata(line_no, rest, zone_keys)
+        arguments, metadata = MapParser._split_metadata(
+            line_no, rest, zone_keys
+        )
         fields = arguments.split()
         if len(fields) != 3:
             raise MapParserError(
@@ -233,7 +237,7 @@ class MapParser:
 
     @staticmethod
     def _parse_int(line_no: int, text: str, error_arg: str) -> int:
-        """Convert text to int. If text doesn't match pattern raise an error."""
+        """Convert text to an int, raising an error if it is not one."""
         int_pattern = re.compile(r"-?[0-9]+")
         if not int_pattern.fullmatch(text):
             raise MapParserError(
@@ -243,11 +247,12 @@ class MapParser:
 
     @staticmethod
     def _parse_positive_int(line_no: int, text: str, error_arg: str) -> int:
-        """ Convert text to an int greater than zero. If text doesn't match pattern raise an error."""
+        """Convert text to an int, raising an error unless it is > 0."""
         value = MapParser._parse_int(line_no, text, error_arg)
         if value <= 0:
             raise MapParserError(
-                line_no, f"{error_arg} must be a positive integer, got '{text}'"
+                line_no,
+                f"{error_arg} must be a positive integer, got '{text}'",
             )
         return value
 

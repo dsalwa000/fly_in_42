@@ -11,7 +11,7 @@ MAP ?= maps/hard/02_capacity_hell.txt
 MYPY_FLAGS := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
               --disallow-untyped-defs --check-untyped-defs
 
-.PHONY: install run debug lint lint-strict test clean fclean
+.PHONY: install run visual debug lint lint-strict test clean fclean
 
 install:
 	$(SYS_PYTHON) -m venv $(VENV)
@@ -20,6 +20,9 @@ install:
 
 run:
 	$(PYTHON) main.py $(MAP)
+
+visual:
+	$(PYTHON) main.py $(MAP) --visual
 
 debug:
 	$(PYTHON) -m pdb main.py $(MAP)
