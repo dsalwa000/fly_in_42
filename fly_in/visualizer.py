@@ -2,7 +2,7 @@
 
 import math
 import os
-from collections import Counter
+from collections import Counter, deque
 
 from fly_in.model import Connection, DroneMap, Zone, ZoneType
 from fly_in.projection import MapProjection
@@ -39,6 +39,7 @@ DRONE_RADIUS = 5
 DRONE_SPACING = 3
 MAX_DRONE_DOTS = 9
 BADGE_PADDING = 4
+TURN_DURATION = 0.8  # seconds; every turn takes the same time
 
 
 def cluster_positions(
@@ -64,6 +65,33 @@ def cluster_positions(
     return [(round(left + (i % columns) * step),
              round(top + (i // columns) * step))
             for i in range(count)]
+
+
+def progress_position(
+    start: tuple[int, int],
+    end: tuple[int, int],
+    progress: float | int,
+) -> tuple[int, int]:
+    """Point on the straight line between two pixel positions.
+
+    Args:
+        start: Position at progress 0.
+        end: Position at progress 1.
+        progress: How far along the line, from 0.0 to 1.0.
+
+    Returns:
+        The pixel position, rounded to integers.
+    """
+    return (
+        round(start[0] + (end[0] - start[0]) * progress),
+        round(start[1] + (end[1] - start[1]) * progress)
+    )
+
+
+def _draw_drone(surface: pygame.Surface, pos: tuple[int, int]) -> None:
+    """Draw a single drone as a small outlined dot."""
+    pygame.draw.circle(surface, DRONE_COLOR, pos, DRONE_RADIUS)
+    pygame.draw.circle(surface, DRONE_OUTLINE_COLOR, pos, DRONE_RADIUS, 1)
 
 
 class VisualizerError(Exception):
@@ -115,6 +143,9 @@ class PygameVisualizer:
     show_labels: bool
     hovered: Zone | None
     drone_positions: dict[int, str]
+    _queue: deque[dict[int, str]]
+    _flight: dict[int, tuple[str, str]]
+    _elapsed: float
 
     def __init__(
         self,
@@ -134,6 +165,9 @@ class PygameVisualizer:
         self.drone_positions = {
             i: drone_map.start for i in range(1, drone_map.nb_drones + 1)
         }
+        self._queue = deque()
+        self._flight = {}
+        self._elapsed = 0.0
         self._resize(size)
 
     def run(self) -> None:
@@ -160,7 +194,11 @@ class PygameVisualizer:
         finally:
             pygame.quit()
 
-    def _loop(self, screen: pygame.Surface, font: pygame.font.Font) -> None:
+    def _loop(
+        self,
+        screen: pygame.Surface,
+        font: pygame.font.Font
+    ) -> None:
         """Handle events and redraw the frame until the user quits."""
         clock = pygame.time.Clock()
         running = True
@@ -178,7 +216,7 @@ class PygameVisualizer:
             self.hovered = self.zone_at(pygame.mouse.get_pos())
             self.draw(screen, font)
             pygame.display.flip()
-            clock.tick(FPS)
+            # self.update(clock.tick(FPS) / 1000)
 
     def _resize(self, size: tuple[int, int]) -> None:
         """Resize the map and change circles radius."""
@@ -222,6 +260,7 @@ class PygameVisualizer:
         for zone in self._map.zones.values():
             self._draw_zone(surface, zone)
         self._draw_drones(surface, font)
+        self._draw_flying_drones(surface, font)
         if self.show_labels:
             self._draw_zone_labels(surface, font)
         self._draw_help(surface, font)
@@ -261,7 +300,8 @@ class PygameVisualizer:
     ) -> None:
         """Draw a box with the details of one zone next to its circle."""
         capacity = self._map.capacity(zone.name)
-        drones_here = list(self.drone_positions.values()).count(zone.name)
+        drones_here = list(
+            self._resting_positions().values()).count(zone.name)
         lines = [
             zone.name,
             f"type: {zone.zone_type.value}",
@@ -338,20 +378,84 @@ class PygameVisualizer:
         font: pygame.font.Font,
     ) -> None:
         """Draw the drones of every zone: dots, if too many a number."""
-        for zone_name, count in Counter(self.drone_positions.values()).items():
+        resting = self._resting_positions().values()
+        for zone_name, count in Counter(resting).items():
             center = self._zone_center_position(zone_name)
             if count > MAX_DRONE_DOTS:
                 _draw_drone_badge(surface, font, center, count)
                 continue
             for pos in cluster_positions(count, center):
-                pygame.draw.circle(surface, DRONE_COLOR, pos, DRONE_RADIUS)
-                pygame.draw.circle(
-                    surface,
-                    DRONE_OUTLINE_COLOR,
-                    pos,
-                    DRONE_RADIUS,
-                    1
-                )
+                _draw_drone(surface, pos)
+
+    def update(self, dt: float) -> None:
+        """It starts to animate next queued step when idle.
+
+        Args:
+            dt: Seconds since the previous frame.
+        """
+        if not self._flight and self._queue:
+            step = self._queue.popleft()
+            self._flight = {
+                drone_id: (self.drone_positions[drone_id], target)
+                for drone_id, target in step.items()
+            }
+            self._elapsed = 0.0
+
+        # Problem jest taki, ze
+        # jedna tura trwa 0.8 sekundy
+        # wlot do restricted trwa 1.6 sekundy (2 tury)
+        # przelot to restricted nalezy rozdzilic to ladnie na 2 tury.
+
+        if not self._flight:
+            return
+        self._elapsed += dt
+        if self._elapsed >= TURN_DURATION:
+            for drone, (_, target) in self._flight.items():
+                self.drone_positions[drone] = target
+            self._flight = {}
+
+    def _draw_flying_drones(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font,
+    ) -> None:
+        """Draw drones in the air, each labelled with its id.
+
+        Drones on the same connection share one point on the line and are
+        spread around it like drones in a zone.
+        """
+        groups: dict[tuple[str, str], list[int]] = {}
+        for drone, link in sorted(self._flight.items()):
+            groups.setdefault(link, []).append(drone)
+        progress = min(1.0, self._elapsed / TURN_DURATION)
+        for (source, target), drones in groups.items():
+            point = progress_position(
+                self._zone_center_position(source),
+                self._zone_center_position(target),
+                progress
+            )
+            for drone, pos in zip(drones,
+                                  cluster_positions(len(drones), point)):
+                _draw_drone(surface, pos)
+                label = font.render(f"D{drone}", True, TEXT_COLOR)
+                surface.blit(label, label.get_rect(
+                    midbottom=(pos[0], pos[1] - DRONE_RADIUS)))
+
+    def queue_turn(self, moves: dict[int, str]) -> None:
+        """Add a turn, already checked by the Simulator, to the animation.
+
+        Args:
+            moves: Drone ID -> name of a zone to fly to.
+        """
+        self._queue.append(dict(moves))
+
+    def _resting_positions(self) -> dict[int, str]:
+        """Zone of every drone that is not in the air right now."""
+        return {
+            drone: zone for drone, zone in self.drone_positions.items()
+            if drone not in self._flight
+        }
+
 
     def _draw_zone_labels(
         self,
