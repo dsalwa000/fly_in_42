@@ -6,6 +6,7 @@ from collections.abc import Iterable
 
 from fly_in.model import Connection, DroneMap, Zone, ZoneType
 
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     """Read the command line arguments.
 
@@ -15,17 +16,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         argv: Command line arguments without the program name.
 
     Returns:
-        Parsed arguments: map_file (str), visual (bool) and demo (bool).
+        Parsed arguments: map_file (str) and visual (bool).
     """
     arg_parser = argparse.ArgumentParser(
         description="Route drones through a Fly-in map."
     )
     arg_parser.add_argument("map_file", help="path to the map file")
     arg_parser.add_argument("--visual", action="store_true",
-                            help="show the map in a pygame window")
-    arg_parser.add_argument("--demo", action="store_true",
-                            help="show the map with a hand-written demo "
-                                 "flight (easy/02_simple_fork only)")
+                            help="show the map in a pygame window and play "
+                                 "its demo flight, if one exists")
     return arg_parser.parse_args(argv)
 
 

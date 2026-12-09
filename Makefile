@@ -6,12 +6,12 @@ PIP    := $(PYTHON) -m pip
 
 DEPS := pygame-ce flake8 mypy pytest
 
-MAP ?= maps/hard/02_capacity_hell.txt
+MAP ?= maps/medium/02_circular_loop.txt
 
 MYPY_FLAGS := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
               --disallow-untyped-defs --check-untyped-defs
 
-.PHONY: install run visual demo debug lint lint-strict test clean fclean
+.PHONY: install run visual debug lint lint-strict test clean fclean
 
 install:
 	$(SYS_PYTHON) -m venv $(VENV)
@@ -23,9 +23,6 @@ run:
 
 visual:
 	$(PYTHON) main.py $(MAP) --visual
-
-demo:
-	$(PYTHON) main.py maps/easy/02_simple_fork.txt --demo
 
 debug:
 	$(PYTHON) -m pdb main.py $(MAP)

@@ -1,17 +1,26 @@
 """Entry point of Fly-in: parse a map file and report the result."""
 
 import sys
+from pathlib import Path
 
 from fly_in.model import DroneMap
 from fly_in.parser import parse_args, MapParser, MapParserError
 from fly_in.simulator import SimulationError, Simulator
 
-DEMO_STEPS: list[dict[int, str]] = [
-    {1: "junction", 2: "junction"},
-    {1: "path_a", 2: "path_b", 3: "junction", 4: "junction"},
-    {1: "goal", 2: "goal", 3: "path_a", 4: "path_b"},
-    {3: "goal", 4: "goal"},
-]
+DEMOS: dict[str, list[dict[int, str]]] = {
+    "02_circular_loop": [
+        {1: "loop_a"},
+        {1: "loop_b", 2: "loop_a"},
+        {1: "exit_point", 2: "loop_b", 3: "loop_a"},
+        {2: "exit_point", 3: "loop_b", 4: "loop_a"},
+        {1: "goal", 3: "exit_point", 4: "loop_b", 5: "loop_a"},
+        {2: "goal", 4: "exit_point", 5: "loop_b", 6: "loop_a"},
+        {3: "goal", 5: "exit_point", 6: "loop_b"},
+        {4: "goal", 6: "exit_point"},
+        {5: "goal"},
+        {6: "goal"},
+    ],
+}
 
 
 def print_summary(drone_map: DroneMap) -> None:
@@ -33,25 +42,32 @@ def print_summary(drone_map: DroneMap) -> None:
               f"-> [{neighbours}]")
 
 
-def check_demo(drone_map: DroneMap) -> list[dict[int, str]]:
-    """Check DEMO_STEPS with the Simulator.
+def check_demo(drone_map: DroneMap, map_file: str) -> list[dict[int, str]]:
+    """Find the demo for this map and check it with the Simulator.
 
     Args:
         drone_map: The map the demo is played on.
+        map_file: Path of the map file; its name selects the demo.
 
     Returns:
-        DEMO_STEPS if they are valid on this map, otherwise an empty list
-        (and a warning is printed).
+        The demo turns if they are valid on this map, otherwise an empty
+        list (and a warning is printed).
     """
-    try:
-        Simulator(drone_map).verify_steps(DEMO_STEPS)
-    except SimulationError as err:
+    name = Path(map_file).stem
+    steps = DEMOS.get(name)
+    if steps is None:
         print(
-            f"Warning: demo is written for easy/02_simple_fork: {err}",
+            f"Info: no demo for '{name}', showing the map only "
+            f"(demos: {', '.join(DEMOS)})",
             file=sys.stderr
         )
         return []
-    return DEMO_STEPS
+    try:
+        Simulator(drone_map).verify_steps(steps)
+    except SimulationError as err:
+        print(f"Warning: demo '{name}' is invalid: {err}", file=sys.stderr)
+        return []
+    return steps
 
 
 def show_preview(drone_map: DroneMap, turns: list[dict[int, str]]) -> None:
@@ -95,9 +111,8 @@ def main(argv: list[str]) -> int:
         return 1
 
     print_summary(drone_map)
-    turns = check_demo(drone_map) if args.demo else []
-    if args.visual or args.demo:
-        show_preview(drone_map, turns)
+    if args.visual:
+        show_preview(drone_map, check_demo(drone_map, args.map_file))
 
     if not drone_map.is_reachable():
         print(f"Error: '{drone_map.end}' cannot be reached from "

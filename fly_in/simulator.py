@@ -74,9 +74,12 @@ class Simulator:
         for moves in turns:
             self.step(moves)
         if not self.all_delivered:
+            on_the_way = len(self._in_flight) + sum(
+                zone != self._map.end for zone in self._positions.values()
+            )
             raise SimulationError(
                 self._turn,
-                f"the plan ends but drones are not delivered",
+                f"the plan ends but {on_the_way} drone(s) are not delivered",
             )
 
     def step(self, moves: dict[int, str]) -> None:
@@ -127,7 +130,12 @@ class Simulator:
         self._positions = positions
         self._in_flight = in_flight
 
-    def _check_move(self, drone_id: int, target_hub: str, turn_number: int) -> str:
+    def _check_move(
+        self,
+        drone_id: int,
+        target_hub: str,
+        turn_number: int
+    ) -> str:
         """Check one drone's order on its own.
 
         Returns:
@@ -152,7 +160,8 @@ class Simulator:
         if target_hub not in self._map.enterable_neighbours(source_hub):
             raise SimulationError(
                 turn_number,
-                f"drone {drone_id} cannot fly from '{source_hub}' to '{target_hub}'"
+                f"drone {drone_id} cannot fly from '{source_hub}' "
+                f"to '{target_hub}'"
             )
         return source_hub
 
