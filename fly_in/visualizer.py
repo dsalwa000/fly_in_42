@@ -216,20 +216,7 @@ class PygameVisualizer:
             self.hovered = self.zone_at(pygame.mouse.get_pos())
             self.draw(screen, font)
             pygame.display.flip()
-            # self.update(clock.tick(FPS) / 1000)
-
-    def _resize(self, size: tuple[int, int]) -> None:
-        """Resize the map and change circles radius."""
-        self._size = (
-            max(size[0], MIN_WINDOW[0]),
-            max(size[1], MIN_WINDOW[1])
-        )
-        self._projection = MapProjection(
-            self._map.zones.values(),
-            self._size
-        )
-        radius: int = int(self._projection.scale * 0.25)
-        self._radius = max(MIN_RADIUS, min(MAX_RADIUS, radius))
+            self.update(clock.tick(FPS) / 1000)
 
     def zone_at(self, pos: tuple[int, int]) -> Zone | None:
         """Find the zone whose circle contains a pixel.
@@ -292,39 +279,6 @@ class PygameVisualizer:
             )
             surface.blit(text, text.get_rect(center=middle))
 
-    def _draw_tooltip(
-        self,
-        surface: pygame.Surface,
-        font: pygame.font.Font,
-        zone: Zone,
-    ) -> None:
-        """Draw a box with the details of one zone next to its circle."""
-        capacity = self._map.capacity(zone.name)
-        drones_here = list(
-            self._resting_positions().values()).count(zone.name)
-        lines = [
-            zone.name,
-            f"type: {zone.zone_type.value}",
-            f"max drones: {'unlimited' if capacity is None else capacity}",
-            f"color: {zone.color or '-'}",
-            f"drones here: {drones_here}",
-        ]
-        texts = [font.render(line, True, TEXT_COLOR) for line in lines]
-        width = max(text.get_width() for text in texts)
-        height = sum(text.get_height() for text in texts)
-        box = pygame.Rect(0, 0, width + 2 * TOOLTIP_PADDING,
-                          height + 2 * TOOLTIP_PADDING)
-        x, y = self._zone_center_position(zone.name)
-        radius = self._zone_radius(zone)
-        box.bottomleft = (x + radius, y - radius)
-        box.clamp_ip(surface.get_rect())
-        pygame.draw.rect(surface, TOOLTIP_BACKGROUND, box)
-        pygame.draw.rect(surface, OUTLINE_COLOR, box, 1)
-        top = box.top + TOOLTIP_PADDING
-        for text in texts:
-            surface.blit(text, (box.left + TOOLTIP_PADDING, top))
-            top += text.get_height()
-
     def _draw_zone(self, surface: pygame.Surface, zone: Zone) -> None:
         """Draw a zone.
 
@@ -366,12 +320,6 @@ class PygameVisualizer:
                     2
                 )
 
-    def _zone_radius(self, zone: Zone) -> int:
-        """Circle radius: start and end are bigger than other zones."""
-        if zone.name in (self._map.start, self._map.end):
-            return int(self._radius * SCALE_START_END_ZONE)
-        return self._radius
-
     def _draw_drones(
         self,
         surface: pygame.Surface,
@@ -387,6 +335,83 @@ class PygameVisualizer:
             for pos in cluster_positions(count, center):
                 _draw_drone(surface, pos)
 
+    def _draw_zone_labels(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font,
+    ) -> None:
+        """Write zone names under circles, skipping ones that would overlap."""
+        occupied: list[pygame.Rect] = [
+            self._circle_rect(zone) for zone in self._map.zones.values()
+        ]
+        hubs = (self._map.start, self._map.end)
+        ordered = sorted(
+            self._map.zones.values(),
+            key=lambda zone: zone.name not in hubs
+        )
+        for zone in ordered:
+            text = font.render(zone.name, True, TEXT_COLOR)
+            x, y = self._zone_center_position(zone.name)
+            top = y + self._zone_radius(zone) + LABEL_GAP
+            rect = text.get_rect(midtop=(x, top))
+            rect.clamp_ip(surface.get_rect())
+            padded = rect.inflate(LABEL_SPACING, 0)
+            if padded.collidelist(occupied) == -1:
+                surface.blit(text, rect)
+                occupied.append(rect)
+
+    def _draw_help(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font,
+    ) -> None:
+        """Write map info and key bindings in the corners."""
+        info = (
+            f"{self._map.nb_drones} drones   "
+            f"{self._map.start} -> {self._map.end}"
+        )
+        surface.blit(font.render(info, True, TEXT_COLOR), (10, 10))
+        keys = font.render(
+            "L: labels   mouse: zone details   ESC: quit",
+            True, TEXT_COLOR
+        )
+        bottom = surface.get_height() - 10
+        surface.blit(keys, keys.get_rect(bottomleft=(10, bottom)))
+
+    def _draw_tooltip(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font,
+        zone: Zone,
+    ) -> None:
+        """Draw a box with the details of one zone next to its circle."""
+        capacity = self._map.capacity(zone.name)
+        drones_here = list(
+            self._resting_positions().values()).count(zone.name)
+        lines = [
+            zone.name,
+            f"type: {zone.zone_type.value}",
+            f"max drones: {'unlimited' if capacity is None else capacity}",
+            f"color: {zone.color or '-'}",
+            f"drones here: {drones_here}",
+        ]
+        texts = [font.render(line, True, TEXT_COLOR) for line in lines]
+        width = max(text.get_width() for text in texts)
+        height = sum(text.get_height() for text in texts)
+        box = pygame.Rect(0, 0, width + 2 * TOOLTIP_PADDING,
+                          height + 2 * TOOLTIP_PADDING)
+        x, y = self._zone_center_position(zone.name)
+        radius = self._zone_radius(zone)
+        box.bottomleft = (x + radius, y - radius)
+        box.clamp_ip(surface.get_rect())
+        pygame.draw.rect(surface, TOOLTIP_BACKGROUND, box)
+        pygame.draw.rect(surface, OUTLINE_COLOR, box, 1)
+        top = box.top + TOOLTIP_PADDING
+        for text in texts:
+            surface.blit(text, (box.left + TOOLTIP_PADDING, top))
+            top += text.get_height()
+
+    # Animation
     def update(self, dt: float) -> None:
         """It starts to animate next queued step when idle.
 
@@ -449,38 +474,32 @@ class PygameVisualizer:
         """
         self._queue.append(dict(moves))
 
+    # Helper
+    def _zone_radius(self, zone: Zone) -> int:
+        """Circle radius: start and end are bigger than other zones."""
+        if zone.name in (self._map.start, self._map.end):
+            return int(self._radius * SCALE_START_END_ZONE)
+        return self._radius
+
+    def _resize(self, size: tuple[int, int]) -> None:
+        """Resize the map and change circles radius."""
+        self._size = (
+            max(size[0], MIN_WINDOW[0]),
+            max(size[1], MIN_WINDOW[1])
+        )
+        self._projection = MapProjection(
+            self._map.zones.values(),
+            self._size
+        )
+        radius: int = int(self._projection.scale * 0.25)
+        self._radius = max(MIN_RADIUS, min(MAX_RADIUS, radius))
+
     def _resting_positions(self) -> dict[int, str]:
         """Zone of every drone that is not in the air right now."""
         return {
             drone: zone for drone, zone in self.drone_positions.items()
             if drone not in self._flight
         }
-
-
-    def _draw_zone_labels(
-        self,
-        surface: pygame.Surface,
-        font: pygame.font.Font,
-    ) -> None:
-        """Write zone names under circles, skipping ones that would overlap."""
-        occupied: list[pygame.Rect] = [
-            self._circle_rect(zone) for zone in self._map.zones.values()
-        ]
-        hubs = (self._map.start, self._map.end)
-        ordered = sorted(
-            self._map.zones.values(),
-            key=lambda zone: zone.name not in hubs
-        )
-        for zone in ordered:
-            text = font.render(zone.name, True, TEXT_COLOR)
-            x, y = self._zone_center_position(zone.name)
-            top = y + self._zone_radius(zone) + LABEL_GAP
-            rect = text.get_rect(midtop=(x, top))
-            rect.clamp_ip(surface.get_rect())
-            padded = rect.inflate(LABEL_SPACING, 0)
-            if padded.collidelist(occupied) == -1:
-                surface.blit(text, rect)
-                occupied.append(rect)
 
     def _circle_rect(self, zone: Zone) -> pygame.Rect:
         """Square around a zone's circle, used for overlap tests."""
@@ -492,21 +511,3 @@ class PygameVisualizer:
         """Pixel position of a zone's center."""
         zone = self._map.zones[zone_name]
         return self._projection.zone_center_position(zone.x, zone.y)
-
-    def _draw_help(
-        self,
-        surface: pygame.Surface,
-        font: pygame.font.Font,
-    ) -> None:
-        """Write map info and key bindings in the corners."""
-        info = (
-            f"{self._map.nb_drones} drones   "
-            f"{self._map.start} -> {self._map.end}"
-        )
-        surface.blit(font.render(info, True, TEXT_COLOR), (10, 10))
-        keys = font.render(
-            "L: labels   mouse: zone details   ESC: quit",
-            True, TEXT_COLOR
-        )
-        bottom = surface.get_height() - 10
-        surface.blit(keys, keys.get_rect(bottomleft=(10, bottom)))
