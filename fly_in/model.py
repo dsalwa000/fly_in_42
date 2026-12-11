@@ -124,7 +124,7 @@ class DroneMap:
         return self.zones[name].max_drones
 
     def enterable_neighbours(self, name: str) -> list[str]:
-        """List of zones which can be enterable."""
+        """List of names of zones which can be enterable."""
         return [other for other in self._neighbours[name]
                 if self.zones[other].zone_type.is_enterable]
 
