@@ -1,9 +1,13 @@
 """Route planning for Fly-in drones."""
 
 import heapq
+from collections import Counter
 
 from fly_in import ZoneType
 from fly_in.model import DroneMap
+
+
+Rank = tuple[int, int]
 
 
 class UnsolvableMapError(Exception):
@@ -24,15 +28,31 @@ def cost(zone_type: ZoneType) -> int:
     return 1
 
 
+def entry_rank(zone_type: ZoneType) -> Rank:
+    """Rank added by entering one zone of the given type.
+
+    Args:
+        zone_type: Type of the entered zone.
+
+    Returns:
+        (turns the move takes, -1 for a priority zone else 0).
+    """
+    priority = 1 if zone_type == ZoneType.PRIORITY else 0
+    return cost(zone_type), -priority
+
+
 class DistanceMap:
     """Fewest turns from every zone to the end hub.
+
+    Among routes with the fewest turns, the one with the most priority
+    zones wins, so each zone stores a Rank, not just a number of turns.
 
     Attributes:
         drone_map: The map the distances were computed for.
     """
 
     drone_map: DroneMap
-    _distances: dict[str, int]
+    _distances: dict[str, Rank]
 
     def __init__(self, drone_map: DroneMap) -> None:
         """Compute the distance of every reachable zone to the end hub.
@@ -47,23 +67,24 @@ class DistanceMap:
     def _compute(self) -> None:
         """Fill the distance map with a reverse Dijkstra from the end hub."""
         end = self.drone_map.end
-        self._distances[end] = 0
-        queue: list[tuple[int, str]] = [(0, end)]
+        self._distances[end] = (0, 0)
+        queue: list[tuple[Rank, str]] = [((0, 0), end)]
 
         while queue:
-            distance, hub_name = heapq.heappop(queue)
-            if distance > self._distances[hub_name]:
+            rank, hub_name = heapq.heappop(queue)
+            if rank > self._distances[hub_name]:
                 continue
             hub = self.drone_map.zones[hub_name]
-            new_distance = distance + cost(hub.zone_type)
+            step_turns, step_priority = entry_rank(hub.zone_type)
+            new_rank: Rank = (rank[0] + step_turns, rank[1] + step_priority)
             neighbours = self.drone_map.enterable_neighbours(hub_name)
             for neighbour in neighbours:
                 if (
                     neighbour not in self._distances or
-                    new_distance < self._distances[neighbour]
+                    new_rank < self._distances[neighbour]
                 ):
-                    self._distances[neighbour] = new_distance
-                    heapq.heappush(queue, (new_distance, neighbour))
+                    self._distances[neighbour] = new_rank
+                    heapq.heappush(queue, (new_rank, neighbour))
 
     def shortest_path(self) -> list[str]:
         """One shortest route for a single drone, ignoring other drones.
@@ -78,15 +99,38 @@ class DistanceMap:
         path: list[str] = []
         hub_name = self.drone_map.start
         while hub_name != self.drone_map.end:
-            neighbours = self.drone_map.enterable_neighbours(hub_name)
-            queue: list[tuple[int, str]] = []
-            for neighbour in neighbours:
-                zone = self.drone_map.zones[neighbour]
-                distance = self._distances[neighbour] + cost(zone.zone_type)
-                heapq.heappush(queue, (distance, neighbour))
-            _, hub_name = heapq.heappop(queue)
+            hub_name = min(
+                self.drone_map.enterable_neighbours(hub_name),
+                key=self._rank_through,
+            )
             path.append(hub_name)
         return path
+
+    def heuristic(self, zone: str) -> Rank:
+        """Optimistic Rank from a zone to the end hub.
+
+        Args:
+            zone: Name of a reachable zone.
+
+        Returns:
+            (fewest turns to the end, minus priority zones to the end).
+        """
+        return self._distances[zone]
+
+    def _rank_through(self, zone: str) -> Rank:
+        """Rank of entering zone next and then flying the best route.
+
+        Args:
+            zone: Name of a reachable zone next to the current one.
+
+        Returns:
+            The entry rank of zone added to its rank to the end hub.
+        """
+        step_turns, step_priority = entry_rank(
+            self.drone_map.zones[zone].zone_type
+        )
+        turns, minus_priority = self._distances[zone]
+        return turns + step_turns, minus_priority + step_priority
 
     def is_reachable(self, zone: str) -> bool:
         """Whether a drone standing in zone can ever reach the end hub.
