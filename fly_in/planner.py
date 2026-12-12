@@ -154,3 +154,83 @@ class DistanceMap:
                 f"end hub '{self.drone_map.end}' is unreachable "
                 f"from start hub '{self.drone_map.start}'"
             )
+
+
+class ReservationTable:
+    """How many drones use each zone and each connection in each turn."""
+
+    _map: DroneMap
+    _zones: Counter[tuple[str, int]]
+    _links: Counter[tuple[frozenset[str], int]]
+    _last_turn: int
+
+    def __init__(self, drone_map: DroneMap) -> None:
+        """Create an empty table, nothing is reserved yet.
+
+        Args:
+            drone_map: The drone map.
+        """
+        self._map = drone_map
+        self._zones = Counter()
+        self._links = Counter()
+        self._last_turn = 0
+
+    @property
+    def last_turn(self) -> int:
+        """The latest turn with any reservation, 0 if none."""
+        return self._last_turn
+
+    def zone_is_free(self, zone: str, turn: int) -> bool:
+        """Whether one more drone fits in a zone at the end of a turn.
+
+        Args:
+            zone: Name of the zone.
+            turn: The turn to check.
+
+        Returns:
+            True if the zone has room for one more drone. Always True for
+            the start and end hubs.
+        """
+        capacity = self._map.capacity(zone)
+        return capacity is None or self._zones[(zone, turn)] < capacity
+
+    def link_is_free(self, a: str, b: str, turn: int) -> bool:
+        """Whether one more drone can start to fly over a connection.
+
+        Args:
+            a: Name of one end of the connection.
+            b: Name of the other end (order does not matter).
+            turn: The turn in which the drone would start to fly.
+
+        Returns:
+            True if the connection has room for one more drone this turn.
+        """
+        connection = self._map.connection(a, b)
+        used = self._links[(connection.key, turn)]
+        return used < connection.max_link_capacity
+
+    def reserve_zone(self, zone: str, turn: int) -> None:
+        """Count one more drone in a zone at the end of a turn.
+
+        Does nothing for the start and end hubs.
+
+        Args:
+            zone: Name of the zone.
+            turn: The turn of the reservation.
+        """
+        if self._map.capacity(zone) is None:
+            return
+        self._zones[(zone, turn)] += 1
+        self._last_turn = max(self._last_turn, turn)
+
+    def reserve_link(self, a: str, b: str, turn: int) -> None:
+        """Count one more drone starting to fly over a connection.
+
+        Args:
+            a: Name of one end of the connection.
+            b: Name of the other end (order does not matter).
+            turn: The turn in which the drone starts to fly.
+        """
+        connection = self._map.connection(a, b)
+        self._links[(connection.key, turn)] += 1
+        self._last_turn = max(self._last_turn, turn)

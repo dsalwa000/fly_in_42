@@ -131,6 +131,9 @@ class DroneMap:
     def connection(self, a: str, b: str) -> Connection:
         """The connection between two zones, in either order.
 
+        Returns:
+            A connection between two zones.
+
         Raises:
             KeyError: If the two zones are not connected.
         """
