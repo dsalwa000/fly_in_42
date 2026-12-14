@@ -1,6 +1,5 @@
 """Data model for Fly-in project."""
 
-from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 
@@ -141,19 +140,10 @@ class DroneMap:
 
     @property
     def connections(self) -> dict[frozenset[str], Connection]:
-        return self._connections
+        """All connections of the map, indexed by Connection.key.
 
-    # dev functions
-    def is_reachable(self) -> bool:
-        """Whether a drone can get from start to end (debug helper)."""
-        seen = {self.start}
-        queue = deque([self.start])
-        while queue:
-            current = queue.popleft()
-            if current == self.end:
-                return True
-            for other in self.enterable_neighbours(current):
-                if other not in seen:
-                    seen.add(other)
-                    queue.append(other)
-        return False
+        Returns:
+            Mapping of frozenset({a, b}) -> Connection, so 'a-b' and 'b-a'
+            give the same entry.
+        """
+        return self._connections

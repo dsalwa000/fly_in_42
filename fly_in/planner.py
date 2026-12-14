@@ -2,30 +2,25 @@
 
 import heapq
 from collections import Counter
+from collections.abc import Iterator
+from itertools import pairwise
+from typing import TypeAlias
 
-from fly_in import ZoneType
-from fly_in.model import DroneMap
+from fly_in.model import DroneMap, ZoneType
 
 
-Rank = tuple[int, int]
+Rank: TypeAlias = tuple[int, int]
+"""(turns_to_the_end, -priorities_along_the_way); smaller is better."""
+
+Cost: TypeAlias = tuple[int, int]
+"""(turns_passed, -priorities_visited); smaller is better."""
+
+State: TypeAlias = tuple[str, int]
+"""(hub_name, turn): the drone is in this hub at the end of this turn."""
 
 
 class UnsolvableMapError(Exception):
     """Raised when no drone can ever reach the end hub."""
-
-
-def cost(zone_type: ZoneType) -> int:
-    """Compute the cost to enter the given zone.
-
-    Args:
-        zone_type: Type of the zone.
-
-    Returns:
-        2 if RESTRICTED or 1 otherwise.
-    """
-    if zone_type == ZoneType.RESTRICTED:
-        return 2
-    return 1
 
 
 def entry_rank(zone_type: ZoneType) -> Rank:
@@ -36,16 +31,19 @@ def entry_rank(zone_type: ZoneType) -> Rank:
 
     Returns:
         (turns the move takes, -1 for a priority zone else 0).
+
+    Raises:
+        ValueError: If the zone type can never be entered (blocked).
     """
+    turns = zone_type.cost
+    if turns is None:
+        raise ValueError(f"a '{zone_type.value}' zone cannot be entered")
     priority = 1 if zone_type == ZoneType.PRIORITY else 0
-    return cost(zone_type), -priority
+    return turns, -priority
 
 
 class DistanceMap:
     """Fewest turns from every zone to the end hub.
-
-    Among routes with the fewest turns, the one with the most priority
-    zones wins, so each zone stores a Rank, not just a number of turns.
 
     Attributes:
         drone_map: The map the distances were computed for.
@@ -59,10 +57,14 @@ class DistanceMap:
 
         Args:
             drone_map: A parsed map.
+
+        Raises:
+            UnsolvableMapError: If the end hub is unreachable from the start.
         """
         self.drone_map = drone_map
         self._distances = {}
         self._compute()
+        self._check_start_reachable()
 
     def _compute(self) -> None:
         """Fill the distance map with a reverse Dijkstra from the end hub."""
@@ -86,27 +88,7 @@ class DistanceMap:
                     self._distances[neighbour] = new_rank
                     heapq.heappush(queue, (new_rank, neighbour))
 
-    def shortest_path(self) -> list[str]:
-        """One shortest route for a single drone, ignoring other drones.
-
-        Returns:
-            Zone names along the path, start hub first, end hub last.
-
-        Raises:
-            UnsolvableMapError: If the end hub is unreachable from the start.
-        """
-        self._check_start_reachable()
-        path: list[str] = []
-        hub_name = self.drone_map.start
-        while hub_name != self.drone_map.end:
-            hub_name = min(
-                self.drone_map.enterable_neighbours(hub_name),
-                key=self._rank_through,
-            )
-            path.append(hub_name)
-        return path
-
-    def heuristic(self, zone: str) -> Rank:
+    def rank_to_end(self, zone: str) -> Rank:
         """Optimistic Rank from a zone to the end hub.
 
         Args:
@@ -162,7 +144,6 @@ class ReservationTable:
     _map: DroneMap
     _zones: Counter[tuple[str, int]]
     _links: Counter[tuple[frozenset[str], int]]
-    _last_turn: int
 
     def __init__(self, drone_map: DroneMap) -> None:
         """Create an empty table, nothing is reserved yet.
@@ -173,12 +154,6 @@ class ReservationTable:
         self._map = drone_map
         self._zones = Counter()
         self._links = Counter()
-        self._last_turn = 0
-
-    @property
-    def last_turn(self) -> int:
-        """The latest turn with any reservation, 0 if none."""
-        return self._last_turn
 
     def zone_is_free(self, zone: str, turn: int) -> bool:
         """Whether one more drone fits in a zone at the end of a turn.
@@ -221,7 +196,6 @@ class ReservationTable:
         if self._map.capacity(zone) is None:
             return
         self._zones[(zone, turn)] += 1
-        self._last_turn = max(self._last_turn, turn)
 
     def reserve_link(self, a: str, b: str, turn: int) -> None:
         """Count one more drone starting to fly over a connection.
@@ -233,4 +207,168 @@ class ReservationTable:
         """
         connection = self._map.connection(a, b)
         self._links[(connection.key, turn)] += 1
-        self._last_turn = max(self._last_turn, turn)
+
+
+class Planner:
+    """Drones here are planned one by one."""
+
+    _map: DroneMap
+    _distances: DistanceMap
+    _table: ReservationTable
+
+    def __init__(self, drone_map: DroneMap) -> None:
+        """Prepare distances and an empty reservation table.
+
+        Args:
+            drone_map: A parsed map.
+
+        Raises:
+            UnsolvableMapError: If the end hub is unreachable from the start.
+        """
+        self._map = drone_map
+        self._distances = DistanceMap(drone_map)
+        self._table = ReservationTable(drone_map)
+
+    def plan(self) -> list[dict[int, str]]:
+        """Plan every drone.
+
+        Returns:
+            One dict per turn (turn 1 first): drone id -> zone the drone
+            starts flying to. The format of Simulator.verify_steps.
+
+        Raises:
+            UnsolvableMapError: If the end hub is unreachable from the start.
+        """
+        turns: dict[int, dict[int, str]] = {}
+        last_turn = 0
+        for drone_id in range(1, self._map.nb_drones + 1):
+            path = self._search()
+            self._reserve(path)
+            for departure_turn, zone in self._moves(path):
+                turns.setdefault(departure_turn, {})[drone_id] = zone
+            # Arrival, not the last departure: a restricted move lands later.
+            last_turn = max(last_turn, path[-1][1])
+
+        # A turn where every drone is waiting or in the air gives {}.
+        return [turns.get(turn, {}) for turn in range(1, last_turn + 1)]
+
+    def _search(self) -> list[State]:
+        """Space-time from (start, 0) to the end hub.
+
+        Only reads the reservation table, never writes to it.
+
+        Returns:
+            The states of the best path, (start, 0) first, (end, t) last.
+        """
+        start = self._map.start
+
+        queue: list[tuple[Rank, Cost, str, int]] = [
+            (self._distances.rank_to_end(start), (0, 0), start, 0)
+        ]
+        best: dict[State, Cost] = {(start, 0): (0, 0)}
+        # child -> parent: the state we came from to reach the key state
+        parent: dict[State, State] = {}
+
+        while queue:
+            _, current_cost, hub_name, turn = heapq.heappop(queue)
+            state: State = (hub_name, turn)
+            if current_cost > best[state]:
+                continue
+            if hub_name == self._map.end:
+                return self._rebuild_path(parent, state)
+
+            for next_state, is_priority in self._successors(state):
+                next_zone, next_turn = next_state
+                turns_to_end, priority_to_end = (
+                    self._distances.rank_to_end(next_zone)
+                )
+                next_cost: Cost = (next_turn, current_cost[1] + is_priority)
+                if next_state in best and next_cost >= best[next_state]:
+                    continue
+                best[next_state] = next_cost
+                parent[next_state] = state
+                new_rank: Rank = (
+                    next_turn + turns_to_end, next_cost[1] + priority_to_end
+                )
+                heapq.heappush(
+                    queue, (new_rank, next_cost, next_zone, next_turn)
+                )
+
+        raise UnsolvableMapError(
+            f"no route to '{self._map.end}' found"
+        )
+
+    @staticmethod
+    def _rebuild_path(
+        parent: dict[State, State],
+        last: State
+    ) -> list[State]:
+        """Walk back from the last state to (start, 0) through parent.
+
+        Args:
+            parent: For every reached state, the state it was reached from.
+            last: The final state of the path, (end, t).
+
+        Returns:
+            The correct path for a drone.
+        """
+        path = [last]
+        while path[-1] in parent:
+            path.append(parent[path[-1]])
+        path.reverse()
+        return path
+
+    def _successors(self, state: State) -> Iterator[tuple[State, int]]:
+        """States reachable in one step that the table allows.
+
+        Args:
+            state: The current (zone, turn).
+
+        Yields:
+            (next state, -1 if it enters a priority zone else 0), the
+            same sign as the second number of a Rank.
+        """
+        zone, turn = state
+        if self._table.zone_is_free(zone, turn + 1):
+            yield (zone, turn + 1), 0
+
+        for neighbour in self._map.enterable_neighbours(zone):
+            if not self._distances.is_reachable(neighbour):
+                continue
+            step_turns, step_priority = entry_rank(
+                self._map.zones[neighbour].zone_type
+            )
+            landing = turn + step_turns
+            if (
+                self._table.link_is_free(zone, neighbour, turn + 1)
+                and self._table.zone_is_free(neighbour, landing)
+            ):
+                yield (neighbour, landing), step_priority
+
+    def _reserve(self, path: list[State]) -> None:
+        """Book a path in the reservation table.
+
+        Args:
+            path: States from _search.
+        """
+        for (zone, turn), (next_zone, next_turn) in pairwise(path):
+            if next_zone != zone:
+                self._table.reserve_link(zone, next_zone, turn + 1)
+            self._table.reserve_zone(next_zone, next_turn)
+
+    @staticmethod
+    def _moves(path: list[State]) -> list[tuple[int, str]]:
+        """The moves of a path, waits are not moves.
+
+        Args:
+            path: States from _search.
+
+        Returns:
+            (departure turn, target zone) for every pair of neighboring
+            states with different zones.
+        """
+        return [
+            (turn + 1, next_zone)
+            for (zone, turn), (next_zone, _) in pairwise(path)
+            if next_zone != zone
+        ]

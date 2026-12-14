@@ -1,4 +1,4 @@
-SYS_PYTHON ?= python3.10
+SYS_PYTHON ?= python3
 
 VENV   := venv
 PYTHON := $(VENV)/bin/python
@@ -6,7 +6,7 @@ PIP    := $(PYTHON) -m pip
 
 DEPS := pygame-ce flake8 mypy pytest
 
-MAP ?= maps/medium/03_priority_puzzle.txt
+MAP ?= maps/medium/02_circular_loop.txt
 
 MYPY_FLAGS := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
               --disallow-untyped-defs --check-untyped-defs
@@ -14,6 +14,9 @@ MYPY_FLAGS := --warn-return-any --warn-unused-ignores --ignore-missing-imports \
 .PHONY: install run visual debug lint lint-strict test clean fclean
 
 install:
+	@$(SYS_PYTHON) -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+		|| { echo "Error: Python >= 3.10 is required, '$(SYS_PYTHON)' is" \
+			"$$($(SYS_PYTHON) --version 2>&1)" >&2; exit 1; }
 	$(SYS_PYTHON) -m venv $(VENV)
 	$(PIP) install --upgrade pip
 	$(PIP) install $(DEPS)
